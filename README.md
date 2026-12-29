@@ -113,10 +113,16 @@ On Windows, if `pipeverify` is "not recognized" after installing, run it as `pyt
 | CSV, Parquet, JSON, Excel (.xlsx) file (CSV and JSON can be `.gz` or `.zst` compressed) | `data/orders.parquet` | `path: data/orders.parquet` |
 | DuckDB table | `duckdb:warehouse.db:gold.orders` | `{duckdb: warehouse.db, table: gold.orders}` |
 | DuckDB query | `"duckdb:warehouse.db:SELECT ..."` | `{duckdb: warehouse.db, query: "SELECT ..."}` |
+| SQLite table | `sqlite:app.db:orders` | `{sqlite: app.db, table: orders}` |
+| SQLite query | `"sqlite:app.db:SELECT ..."` | `{sqlite: app.db, query: "SELECT ..."}` |
 | dbt model (DuckDB or Snowflake target) | `dbt:fct_orders` | `{dbt: fct_orders, target: prod, manifest: prod/manifest.json}` |
 | Snowflake table or query | `snowflake:ANALYTICS.GOLD.ORDERS` | `{snowflake: ANALYTICS.GOLD.ORDERS, where: "order_date >= '2026-10-01'"}` |
 | Any SQLAlchemy database (Postgres, BigQuery, ...) | | `{url: "postgresql://${PGUSER}@host/db", table: gold.orders}` |
 | pandas DataFrame | | Python API |
+
+SQLite files are attached read-only through DuckDB's `sqlite` extension; no SQLAlchemy
+or `sql` extra is needed. DuckDB may download the extension on first use, so install
+it beforehand for offline runs. The source database is not modified.
 
 SQL databases need `pip install "pipeverify[sql]"` plus the driver for your database. Environment
 variables in URLs are expanded, so credentials stay out of the config file.
@@ -183,10 +189,23 @@ tables:
 pipeverify run                     # uses ./pipeverify.yml
 pipeverify run --fail-on review    # stricter: fail CI on REVIEW too
 pipeverify run --format markdown -o report.md
+pipeverify run --html-out report.html   # share a single file with no external assets
 pipeverify run --json-out report.json
+pipeverify run --junit-out report.xml   # for GitLab CI, Jenkins, Azure DevOps, CircleCI
 ```
 
+`--html-out PATH` works on both `compare` and `run`, alongside other output options.
+The standalone HTML report includes every table verdict, findings, statistics and any explanation,
+with table names, column names and values escaped as plain text.
+
+The JUnit report has one test suite per table. A BLOCK finding is a failure, a REVIEW finding is marked skipped, and a table that passes gets one passing case.
+
 Exit code is `1` when the verdict reaches `--fail-on` (default `block`), otherwise `0`.
+
+## GitLab CI
+
+The example in [`examples/gitlab/`](examples/gitlab/README.md) runs pipeverify against the retail demo
+and publishes JUnit reports in GitLab CI.
 
 ## What it checks
 
@@ -203,7 +222,13 @@ Exit code is `1` when the verdict reaches `--fail-on` (default `block`), otherwi
 | Category values | New codes in low-cardinality text columns | REVIEW |
 
 Columns listed in `expect_change` are reported but never raise the verdict. All thresholds can be
-changed globally or per table; see [`pipeverify/checks.py`](pipeverify/checks.py) for every option.
+changed globally or per table in config, or for one comparison with repeatable `--threshold` options:
+
+```bash
+pipeverify compare before.csv after.csv --threshold sum_shift_block_pct=2 --threshold row_change_block_pct=5
+```
+
+Values must be finite numbers; if a name is repeated, the last value wins. See [`pipeverify/checks.py`](pipeverify/checks.py) for every option.
 
 ## Source checks
 
@@ -257,7 +282,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # ... build the "after" snapshots for this PR here (for example: dbt build --target ci) ...
-      - uses: akshaysharma1088/pipeverify@v0.3.1
+      - uses: akshaysharma1088/pipeverify@v0.5.0
         with:
           config: pipeverify.yml
           fail-on: block      # or review, or never
@@ -267,7 +292,23 @@ jobs:
 ```
 
 The action posts the report as a PR comment and in the job summary, fails the job at the verdict you
-choose, and exposes `verdict`, `report` and `json` as outputs.
+choose, and exposes `verdict`, `report`, `json` and `junit` as outputs. To publish the JUnit
+XML, give the action an ID and upload the report in a later step, even when the verdict blocks.
+Use a release or commit containing the `junit` output.
+
+```yaml
+- name: Verify pipeline
+  id: verify
+  uses: akshaysharma1088/pipeverify@main
+  with:
+    config: pipeverify.yml
+- name: Upload JUnit report
+  if: always() && steps.verify.outputs.junit != ''
+  uses: actions/upload-artifact@v4
+  with:
+    name: pipeverify-junit
+    path: ${{ steps.verify.outputs.junit }}
+```
 
 ## Use it from an AI agent (MCP)
 
@@ -287,7 +328,11 @@ uvx pipeverify mcp        # or: pip install pipeverify && pipeverify mcp
 ```
 
 That block works in Claude Desktop, Claude Code, Cursor, VS Code and any other MCP client (Python
-3.10 or newer). The tools:
+3.10 or newer).
+
+[![akshaysharma1088/pipeverify MCP server](https://glama.ai/mcp/servers/akshaysharma1088/pipeverify/badges/score.svg)](https://glama.ai/mcp/servers/akshaysharma1088/pipeverify)
+
+The tools:
 
 | Tool | What it does |
 |---|---|
@@ -300,6 +345,18 @@ written to your files or warehouse. The agent gets `pass`, `review` or `block` w
 is told to report every review and block finding to you instead of working around it. Database
 credentials stay on your machine (environment variables or `profiles.yml`) and are never tool
 arguments; give the server a read-only role.
+
+### Docker
+
+Prebuilt images, one per release, on the [GitHub Container Registry](https://github.com/akshaysharma1088/pipeverify/pkgs/container/pipeverify):
+
+```bash
+docker run --rm -i ghcr.io/akshaysharma1088/pipeverify:latest
+```
+
+Runs pipeverify as the same MCP server over stdio, for hosts that run tools in a container rather
+than a local Python environment. Pin a version instead of `latest` with
+`ghcr.io/akshaysharma1088/pipeverify:v0.5.0`, and so on for any tagged release.
 
 ## Python API
 

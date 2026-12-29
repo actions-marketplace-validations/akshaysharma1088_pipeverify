@@ -1,15 +1,16 @@
 """Command line interface: pipeverify compare | run | init | mcp."""
 from __future__ import annotations
 
+import math
 import os
 import sys
 
 import click
 
 from . import __version__
-from .checks import RANK
+from .checks import RANK, Thresholds
 from .core import RunResult, run_config, verify
-from .report import to_json, to_markdown, to_text
+from .report import to_html, to_json, to_junit, to_markdown, to_text
 
 SAMPLE_CONFIG = """\
 # pipeverify config: one entry per table you want to check after a change.
@@ -29,8 +30,10 @@ tables:
 
 
 def _emit(result: RunResult, fmt: str, output: str | None, summary: str | None, show_info: bool,
-          json_out: str | None = None, markdown_out: str | None = None, max_examples: int = 1) -> None:
-    for path, render in ((json_out, to_json), (markdown_out, to_markdown)):
+          json_out: str | None = None, markdown_out: str | None = None, max_examples: int = 1,
+          *, junit_out: str | None = None, html_out: str | None = None) -> None:
+    for path, render in ((json_out, to_json), (markdown_out, to_markdown), (junit_out, to_junit),
+                         (html_out, to_html)):
         if path:
             with open(path, "w", encoding="utf-8") as fh:
                 body = render(result)
@@ -80,6 +83,8 @@ output_options = [
     click.option("--show-info", is_flag=True, help="Also print informational findings."),
     click.option("--json-out", type=click.Path(dir_okay=False), help="Also write a JSON report here."),
     click.option("--markdown-out", type=click.Path(dir_okay=False), help="Also write a Markdown report here."),
+    click.option("--html-out", type=click.Path(dir_okay=False), help="Also write a standalone HTML report here."),
+    click.option("--junit-out", type=click.Path(dir_okay=False), help="Also write a JUnit XML report here."),
     click.option("--max-examples", type=int, default=1, show_default=True,
                  help="Example rows to show per finding."),
 ]
@@ -97,6 +102,30 @@ def main() -> None:
     """Verify that a pipeline change left the data right, not just the job green."""
 
 
+def _parse_thresholds(ctx, param, values):
+    known = Thresholds.__dataclass_fields__
+    valid = ", ".join(sorted(known))
+    overrides = {}
+    for value in values:
+        name, separator, number = value.partition("=")
+        if not separator or name not in known:
+            raise click.BadParameter(
+                f"Expected a valid threshold name=value; got {value!r}. Valid names: {valid}",
+                ctx=ctx, param=param,
+            )
+        try:
+            parsed = float(number)
+        except ValueError:
+            parsed = None
+        if parsed is None or not math.isfinite(parsed):
+            raise click.BadParameter(
+                f"Threshold {name!r} requires a finite number; got {number!r}. Valid names: {valid}",
+                ctx=ctx, param=param,
+            )
+        overrides[name] = parsed
+    return overrides
+
+
 @main.command()
 @click.argument("before")
 @click.argument("after")
@@ -110,10 +139,12 @@ def main() -> None:
 @click.option("--ignore", "-i", multiple=True, help="Column to skip, such as a load timestamp. Repeatable.")
 @click.option("--expect-row-change", is_flag=True, help="Rows are expected to be added or removed.")
 @click.option("--name", default=None, help="Name to show for the table.")
+@click.option("--threshold", "thresholds", multiple=True, callback=_parse_thresholds, metavar="NAME=VALUE",
+              help="Override a threshold with a number. Repeatable; the last value for a name wins.")
 @with_output_options
 def compare(before, after, source_data, source_key, source_columns, source_where,
-            key, expect_change, ignore, expect_row_change, name,
-            fmt, output, summary, fail_on, explain, show_info, json_out, markdown_out, max_examples):
+            key, expect_change, ignore, expect_row_change, name, thresholds,
+            fmt, output, summary, fail_on, explain, show_info, json_out, markdown_out, max_examples, junit_out, html_out):
     """Compare one table BEFORE and AFTER a change.
 
     Use - as BEFORE to run only the source checks.
@@ -134,12 +165,12 @@ def compare(before, after, source_data, source_key, source_columns, source_where
     try:
         res = verify(None if before == "-" else before, after, name=name or os.path.basename(str(after)), key=key,
                      expect_change=list(expect_change), ignore=list(ignore),
-                     expect_row_change=expect_row_change, source=source)
+                     expect_row_change=expect_row_change, thresholds=thresholds, source=source)
     except Exception as exc:
         raise click.ClickException(str(exc)) from None
     result = RunResult(tables=[res], seconds=time.perf_counter() - start)
     _maybe_explain(result, explain)
-    _emit(result, fmt, output, summary, show_info, json_out, markdown_out, max_examples)
+    _emit(result, fmt, output, summary, show_info, json_out, markdown_out, max_examples, junit_out=junit_out, html_out=html_out)
     _exit(result, fail_on)
 
 
@@ -148,7 +179,8 @@ def compare(before, after, source_data, source_key, source_columns, source_where
               type=click.Path(exists=True, dir_okay=False), help="Config file listing the tables.")
 @click.option("--table", "-t", multiple=True, help="Only check these table names. Repeatable.")
 @with_output_options
-def run(config, table, fmt, output, summary, fail_on, explain, show_info, json_out, markdown_out, max_examples):
+def run(config, table, fmt, output, summary, fail_on, explain, show_info,
+        json_out, markdown_out, max_examples, junit_out, html_out):
     """Check every table listed in a config file."""
     try:
         result = run_config(config, only=list(table) or None)
@@ -157,7 +189,7 @@ def run(config, table, fmt, output, summary, fail_on, explain, show_info, json_o
     if not result.tables:
         raise click.ClickException("No tables matched")
     _maybe_explain(result, explain)
-    _emit(result, fmt, output, summary, show_info, json_out, markdown_out, max_examples)
+    _emit(result, fmt, output, summary, show_info, json_out, markdown_out, max_examples, junit_out=junit_out, html_out=html_out)
     _exit(result, fail_on)
 
 

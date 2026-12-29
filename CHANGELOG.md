@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.5.0 (2026-12-26)
+
+New outputs and sources, most of them from outside contributors.
+
+- Expose the JUnit XML report as the GitHub Action's `junit` output (#43).
+- Add `--html-out PATH` on `compare` and `run` for a self-contained, HTML-escaped report (#46). Each table's heading in the report reads `name: verdict`.
+- Add repeatable `compare --threshold name=value` overrides with valid-name and numeric validation (#42).
+- Read SQLite tables or queries with `sqlite:<file>:<table or query>` and `{sqlite: ..., table|query: ...}` sources, using read-only attachments (#41).
+- Add a GitLab CI example that publishes JUnit reports for the retail demo scenarios (#44).
+
+## 0.4.0 (2026-12-03)
+
+- `--junit-out PATH` on `compare` and `run` writes a JUnit XML report, so GitLab CI, Jenkins, Azure DevOps and CircleCI can show findings in their test views. One suite per table; BLOCK findings are failures and REVIEW findings are skipped. Contributed by @Rainyyyyyyy111 (#24).
+- Project links on PyPI corrected: Repository and Issues point to pipeverify again. They had pointed to DataRanger since 0.3.2. DataRanger is now listed as a related project.
+- The release workflow uses newer versions of the Docker login, Docker build and cosign actions. No change to what is published.
+
+## 0.3.4 (2026-11-20)
+
+- A Docker image is published to the GitHub Container Registry with each release, for hosts that run MCP servers in a container: `ghcr.io/akshaysharma1088/pipeverify`. (#33)
+
+## 0.3.3 (2026-11-20)
+
+- The package version now matches its release tag. No change to behaviour.
+
+## 0.3.2 (2026-11-20)
+
+- Project links shown on PyPI updated. No change to behaviour.
+
 ## 0.3.1 (2026-11-15)
 
 - `python -m pipeverify` now works, for when pip installs the `pipeverify` command into a folder that is not on PATH (common on Windows).
